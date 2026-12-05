@@ -1128,6 +1128,7 @@ class MainActivity : AppCompatActivity() {
             if (isSearchActive()) clearSearch() else clearDrill()
         }
         miniPlayPause.setOnClickListener { togglePlay() }
+        miniPlayPause.setOnLongClickListener { sleepTimerMenu(); true }
         findViewById<ImageButton>(R.id.miniNext).setOnClickListener { skipNext() }
         findViewById<ImageButton>(R.id.miniQueue).setOnClickListener { openNowPlaying() }
         findViewById<LinearLayout>(R.id.miniPlayer).setOnClickListener { openNowPlaying() }
@@ -4329,6 +4330,11 @@ class MainActivity : AppCompatActivity() {
         }
 
         moreBox.addView(section("Playback controls"))
+        moreBox.addView(xpBtn("Sleep timer: ${sleepTimerLabel()}").apply { setOnClickListener { sleepTimerMenu() } })
+        moreBox.addView(TextView(this).apply {
+            text = "Stops the music after a while, fading it out over the last 20 seconds. Shortcut: hold the play button at the bottom."
+            textSize = 12f
+        })
         moreBox.addView(TextView(this).apply {
             text = if (hasNotifPermission())
                 "On. While music plays, the song, position bar, and skip buttons sit in the notification shade and on the lockscreen."
@@ -6431,6 +6437,30 @@ class MainActivity : AppCompatActivity() {
         }
 
     /** A context menu that looks like the rest of the app: title bar + beveled buttons. */
+    /** What the sleep timer is doing, in words. */
+    private fun sleepTimerLabel(): String {
+        val s = svc ?: return "Off"
+        if (s.sleepAtSongEnd) return "At the end of this song"
+        if (s.sleepAt == 0L) return "Off"
+        val min = ((s.sleepAt - android.os.SystemClock.elapsedRealtime()) / 60_000L + 1).coerceAtLeast(1)
+        return if (min >= 60) "${min / 60} h ${min % 60} min left" else "$min min left"
+    }
+
+    private fun sleepTimerMenu() {
+        val service = svc ?: return toast("Playback is still starting. Try again in a moment.")
+        val minutes = listOf(15, 30, 45, 60, 90, 120)
+        val items = minutes.map { if (it < 60) "$it minutes" else if (it % 60 == 0) "${it / 60} hour${if (it > 60) "s" else ""}" else "${it / 60} h ${it % 60} min" } +
+            listOf("At the end of this song") + (if (service.sleepAt > 0 || service.sleepAtSongEnd) listOf("Turn the timer off") else emptyList())
+        xpMenuDialog("Sleep timer: ${sleepTimerLabel()}", items) { which ->
+            when {
+                which < minutes.size -> { service.setSleepTimer(minutes[which]); toast("Music stops in ${items[which]}, fading out") }
+                which == minutes.size -> { service.setSleepAtSongEnd(); toast("Music stops at the end of this song") }
+                else -> { service.setSleepTimer(0); toast("Sleep timer off") }
+            }
+            if (::moreBox.isInitialized && moreBox.isShown) buildMorePane()
+        }
+    }
+
     private fun xpMenuDialog(title: String, items: List<String>, onPick: (Int) -> Unit) {
         val box = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL

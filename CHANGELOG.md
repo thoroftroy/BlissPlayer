@@ -1,5 +1,9 @@
 # Bliss Player changelog
 
+## v0.16.0
+
+- **Sleep timer.** More › Playback controls › Sleep timer (or hold the play button at the bottom) stops the music after 15 minutes to 2 hours, fading it out over the last 20 seconds, or at the end of the song that is playing. The button shows how long is left, and Turn the timer off cancels it
+
 ## v0.15.2
 
 - Fixed the thin bright horizontal lines across the moving background: the strips of light were drawn overlapping by a pixel, so every strip edge showed. They now meet exactly and fade smoothly

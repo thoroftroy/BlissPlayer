@@ -89,6 +89,7 @@ class PlayerService : MediaSessionService() {
         private const val TRIM_NOTIF_ID = 1004
         private const val DUPE_NOTIF_ID = 1005
         private const val ORGANIZE_NOTIF_ID = 1006
+        const val SLEEP_FADE_MS = 20_000L
     }
 
     lateinit var player: ExoPlayer
@@ -121,6 +122,45 @@ class PlayerService : MediaSessionService() {
 
     /** Master amp set from the UI (1.0 = 100%). Persisted per Bluetooth device. */
     @Volatile var boost: Float = 1.0f
+
+    /** Sleep timer: when playback stops (elapsedRealtime ms, 0 = off). The last [SLEEP_FADE_MS] fade the music out. */
+    @Volatile var sleepAt: Long = 0L
+        private set
+    /** Sleep timer set to stop at the end of the song that is playing. */
+    @Volatile var sleepAtSongEnd: Boolean = false
+        private set
+    private var sleepFade = 1f
+    private val sleepHandler = android.os.Handler(android.os.Looper.getMainLooper())
+    private val sleepTick = object : Runnable {
+        override fun run() {
+            if (sleepAt == 0L) return
+            val left = sleepAt - android.os.SystemClock.elapsedRealtime()
+            if (left <= 0L) {
+                sleepAt = 0L; sleepFade = 1f
+                if (::player.isInitialized) { player.pause(); applyGainFor(player.currentMediaItem) }
+                return
+            }
+            val fade = if (left < SLEEP_FADE_MS) (left.toFloat() / SLEEP_FADE_MS).coerceIn(0.02f, 1f) else 1f
+            if (fade != sleepFade) { sleepFade = fade; if (::player.isInitialized) applyGainFor(player.currentMediaItem) }
+            sleepHandler.postDelayed(this, if (left < SLEEP_FADE_MS + 1000) 250L else (left - SLEEP_FADE_MS).coerceAtMost(30_000L))
+        }
+    }
+
+    /** Stops playback [minutes] from now, fading out at the end. 0 turns the timer off. */
+    fun setSleepTimer(minutes: Int) {
+        sleepHandler.removeCallbacks(sleepTick)
+        sleepAtSongEnd = false; if (::player.isInitialized) player.pauseAtEndOfMediaItems = false
+        sleepFade = 1f; if (::player.isInitialized) applyGainFor(player.currentMediaItem)
+        sleepAt = if (minutes > 0) android.os.SystemClock.elapsedRealtime() + minutes * 60_000L else 0L
+        if (sleepAt > 0) sleepHandler.post(sleepTick)
+    }
+
+    /** Stops when the song that is playing ends. */
+    fun setSleepAtSongEnd() {
+        setSleepTimer(0)
+        if (!::player.isInitialized) return
+        sleepAtSongEnd = true; player.pauseAtEndOfMediaItems = true
+    }
 
     /** Skip segments per song. Refreshed from the DB whenever they change. */
     @Volatile var segCache: Map<Long, List<Seg>> = emptyMap()
@@ -397,6 +437,9 @@ class PlayerService : MediaSessionService() {
         }
 
         override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+            if (reason == Player.PLAY_WHEN_READY_CHANGE_REASON_END_OF_MEDIA_ITEM && sleepAtSongEnd) {
+                sleepAtSongEnd = false; player.pauseAtEndOfMediaItems = false
+            }
             if (playWhenReady && player.playerError == null) {
                 lastPlaybackError = null
                 failedItems.clear()
@@ -1661,6 +1704,7 @@ class PlayerService : MediaSessionService() {
         }
         notifTickHandler.removeCallbacksAndMessages(null)
         segTickHandler.removeCallbacksAndMessages(null)
+        sleepHandler.removeCallbacksAndMessages(null)
         volumeManager.removeListener(volumeListener)
         volumeManager.onDeviceConnected = null
         volumeManager.stop()
@@ -1680,7 +1724,7 @@ class PlayerService : MediaSessionService() {
         val id = item?.mediaId?.toLongOrNull()
         val norm = if (id != null) (normGains[id] ?: 1.0).toFloat() else 1.0f
         val duck = if (focusPolicy.ducked) 0.25f else 1f
-        val total = (norm * boost * tone.gain() * duck).coerceIn(0.0001f, 80.0f)
+        val total = (norm * boost * tone.gain() * duck * sleepFade).coerceIn(0.0001f, 80.0f)
         // Stage 1: ExoPlayer volume does everything up to unity.
         player.volume = total.coerceIn(0.0f, 1.0f)
         // Stage 2: enhancer adds the rest as dB above unity. The phone clamps to its own max.
