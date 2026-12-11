@@ -53,8 +53,17 @@ class VolumeManager(
         override fun onAudioDevicesRemoved(removedDevices: Array<out AudioDeviceInfo>) = refreshRoute()
     }
     private val refreshLater = Runnable { refreshRoute() }
+    private val gate = AutoplayGate()
+    private var pendingConnect: Runnable? = null
     private val receiver = object : BroadcastReceiver() {
         override fun onReceive(c: Context, intent: Intent) {
+            val disconnecting = when (intent.action) {
+                AudioManager.ACTION_AUDIO_BECOMING_NOISY, BluetoothDevice.ACTION_ACL_DISCONNECTED -> true
+                BluetoothA2dp.ACTION_CONNECTION_STATE_CHANGED -> intent.getIntExtra(BluetoothA2dp.EXTRA_STATE, -1).let {
+                    it == BluetoothA2dp.STATE_DISCONNECTING || it == BluetoothA2dp.STATE_DISCONNECTED }
+                else -> false
+            }
+            if (disconnecting) { gate.onDisconnectSignal(android.os.SystemClock.elapsedRealtime()); cancelPendingConnect() }
             refreshRoute()
             // Audio policy can finish rerouting after the Bluetooth broadcast.
             handler.removeCallbacks(refreshLater)
@@ -94,7 +103,22 @@ class VolumeManager(
                 .mapNotNull(::output)
         }.getOrNull() else null
         reconcileOutputs(available, routed)
+        val now = android.os.SystemClock.elapsedRealtime()
+        val fresh = gate.onSnapshot(available.filter { it.wireless }.map { it.name }.toSet(), now)
+        fresh.firstOrNull()?.let { name ->
+            // Play only if the device is still there and still the output a moment later: a speaker that is going away flickers.
+            cancelPendingConnect()
+            val check = Runnable {
+                pendingConnect = null
+                val stillThere = audio.getDevices(AudioManager.GET_DEVICES_OUTPUTS).mapNotNull(::output).any { it.name == name }
+                if (stillThere && currentDevice == name) onDeviceConnected?.invoke(name)
+            }
+            pendingConnect = check
+            handler.postDelayed(check, 2_500)
+        }
     }
+
+    private fun cancelPendingConnect() { pendingConnect?.let { handler.removeCallbacks(it) }; pendingConnect = null }
 
     /** The same entry point accepts deterministic route snapshots in regression tests. */
     fun reconcileOutputs(available: List<AudioOutput>, routed: List<AudioOutput>?) {
@@ -103,7 +127,6 @@ class VolumeManager(
         if (changed) {
             prefs.edit().putString("last_device", currentDevice).putFloat(KEY_MANUAL, boost).apply()
             notifyChanged()
-            if (selected.wireless) onDeviceConnected?.invoke(currentDevice)
         }
     }
 

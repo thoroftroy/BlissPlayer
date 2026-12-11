@@ -51,3 +51,29 @@ internal class OutputPresetMemory(
         write(device, boost)
     }
 }
+
+/**
+ * Decides when a wireless output counts as freshly connected, for per-device autoplay. While a Bluetooth speaker
+ * disconnects, Android can report it routed again for a moment (the device list and the media route update out
+ * of step), which used to look like a new connection and started the music right as the speaker went away.
+ * Only a device that was absent from the previous snapshot, that did not leave in the last [rejoinMs], and that
+ * appears outside [quietMs] of a disconnect or "becoming noisy" signal is a candidate; the caller then confirms it
+ * is still there after a short wait before playing.
+ */
+internal class AutoplayGate(private val rejoinMs: Long = 10_000, private val quietMs: Long = 5_000) {
+    private var previous: Set<String>? = null
+    private val goneAt = mutableMapOf<String, Long>()
+    private var disconnectAt = Long.MIN_VALUE / 2
+
+    fun onDisconnectSignal(now: Long) { disconnectAt = now }
+
+    /** Feed every snapshot of the wireless outputs present; returns the ones that just connected. */
+    fun onSnapshot(wireless: Set<String>, now: Long): Set<String> {
+        val before = previous
+        previous = wireless
+        if (before == null) return emptySet() // what is already connected when we start is not a new connection
+        (before - wireless).forEach { goneAt[it] = now }
+        if (now - disconnectAt < quietMs) return emptySet()
+        return (wireless - before).filterTo(mutableSetOf()) { name -> goneAt[name]?.let { now - it >= rejoinMs } ?: true }
+    }
+}

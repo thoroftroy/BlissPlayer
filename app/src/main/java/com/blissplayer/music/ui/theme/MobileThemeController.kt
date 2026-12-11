@@ -177,6 +177,11 @@ class MobileThemeController(private val activity: Activity, val theme: MobileThe
             it.elevation = 0f
         }
         root.findViewById<View>(R.id.playRow)?.let {
+            // The XP beige panel behind Play/Mix/Sort showed as a boxed strip with a hard border on the glass themes;
+            // the buttons carry their own material, so the row itself is see-through.
+            it.background = null
+            it.setPadding(0, 0, 0, 0)
+            it.outlineProvider = null
             it.elevation = dp(4).toFloat()
             (it as? ViewGroup)?.setClipChildren(true)
             (it as? ViewGroup)?.setClipToPadding(true)

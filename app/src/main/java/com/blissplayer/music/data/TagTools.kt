@@ -194,6 +194,12 @@ object TagTools {
     suspend fun delete(context: Context, song: Song): WriteResult =
         withContext(Dispatchers.IO) {
             val uri = Uri.parse(song.contentUri)
+            // Android's own "Allow" dialog deletes the file itself; the retry that follows must see it gone and say so,
+            // not try again and report a failure for a song that really was deleted.
+            fun gone(): Boolean = runCatching {
+                context.contentResolver.query(uri, arrayOf(MediaStore.Audio.Media._ID), null, null, null)?.use { it.count == 0 } ?: true
+            }.getOrDefault(false) && (song.filePath?.let { !java.io.File(it).exists() } ?: true)
+            if (gone()) return@withContext WriteResult.Ok
             try {
                 val rows = context.contentResolver.delete(uri, null, null)
                 if (rows > 0) WriteResult.Ok
@@ -208,14 +214,16 @@ object TagTools {
                     if (!stillThere) WriteResult.Ok else WriteResult.Failed("Nothing was deleted.")
                 }
             } catch (e: RecoverableSecurityException) {
-                if (Build.VERSION.SDK_INT >= 30) {
+                if (gone()) WriteResult.Ok
+                else if (Build.VERSION.SDK_INT >= 30) {
                     val sender = MediaStore.createDeleteRequest(
                         context.contentResolver, listOf(uri)
                     ).intentSender
                     WriteResult.NeedsPermission(sender)
                 } else WriteResult.Failed("Permission denied.")
             } catch (e: SecurityException) {
-                if (Build.VERSION.SDK_INT >= 30) {
+                if (gone()) WriteResult.Ok
+                else if (Build.VERSION.SDK_INT >= 30) {
                     val sender = runCatching {
                         MediaStore.createDeleteRequest(
                             context.contentResolver, listOf(uri)
@@ -224,7 +232,7 @@ object TagTools {
                     WriteResult.NeedsPermission(sender)
                 } else WriteResult.Failed("Permission denied.")
             } catch (e: Exception) {
-                WriteResult.Failed(e.message ?: "Unknown error")
+                if (gone()) WriteResult.Ok else WriteResult.Failed(e.message ?: "Unknown error")
             }
         }
 }

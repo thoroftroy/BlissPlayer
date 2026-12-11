@@ -2717,15 +2717,7 @@ class MainActivity : AppCompatActivity() {
                     tagEditorDialog(song, tags)
                 }
                 6 -> deleteConfirm(song)
-                7 -> ThemeDialogBuilder(this)
-                    .setCustomTitle(xpTitle(song.title))
-                    .setMessage(
-                        "Artist: ${song.artist}\nAlbum: ${effAlbum(song)}\nGenre: ${db.getGenre(song.mediaId)}\n" +
-                            "Length: ${fmt(song.durationMs)}\nSize: ${song.sizeBytes / 1024} KB\n" +
-                            (song.filePath ?: "")
-                    )
-                    .setPositiveButton("OK", null)
-                    .show()
+                7 -> songDetails(song)
             }
         }
     }
@@ -3126,19 +3118,7 @@ class MainActivity : AppCompatActivity() {
             .setPositiveButton("Delete") { _, _ ->
                 lifecycleScope.launch {
                     when (val r = TagTools.delete(this@MainActivity, song)) {
-                        is TagTools.WriteResult.Ok -> {
-                            toast("Deleted.")
-                            queue.removeAll { it.mediaId == song.mediaId }
-                            removeFromPlayer(song.mediaId)
-                            // Optimistic: vanish now so Allow-or-not the list
-                            // never shows a deleted song until leaving the tab.
-                            songs = songs.filter { it.mediaId != song.mediaId }
-                            byId.remove(song.mediaId)
-                            render()
-                            refreshQueueList()
-                            refreshMini()
-                            scan()
-                        }
+                        is TagTools.WriteResult.Ok -> songDeleted(song)
                         is TagTools.WriteResult.NeedsPermission -> {
                             toast("Need your permission to delete. Tap Allow.")
                             askSystemAccess(r.sender) { deleteRetry(song) }
@@ -3151,22 +3131,23 @@ class MainActivity : AppCompatActivity() {
             .show()
     }
 
+    /** The song vanishes everywhere at once: library, queue, player and mini bar. */
+    private fun songDeleted(song: Song) {
+        toast("Deleted ${song.title}.")
+        queue.removeAll { it.mediaId == song.mediaId }
+        removeFromPlayer(song.mediaId)
+        songs = songs.filter { it.mediaId != song.mediaId }
+        byId.remove(song.mediaId)
+        render()
+        refreshQueueList()
+        refreshMini()
+        scan()
+    }
+
     private fun deleteRetry(song: Song) {
         lifecycleScope.launch {
             when (val r = TagTools.delete(this@MainActivity, song)) {
-                is TagTools.WriteResult.Ok -> {
-                    toast("Deleted.")
-                    // Same instant cleanup as the first-try path: the song
-                    // vanishes now, not after leaving the tab.
-                    queue.removeAll { it.mediaId == song.mediaId }
-                    removeFromPlayer(song.mediaId)
-                    songs = songs.filter { it.mediaId != song.mediaId }
-                    byId.remove(song.mediaId)
-                    render()
-                    refreshQueueList()
-                    refreshMini()
-                    scan()
-                }
+                is TagTools.WriteResult.Ok -> songDeleted(song)
                 is TagTools.WriteResult.NeedsPermission ->
                     askSystemAccess(r.sender) { deleteRetry(song) }
                 is TagTools.WriteResult.Failed -> toast("Could not delete: ${r.msg}")
@@ -3635,7 +3616,8 @@ class MainActivity : AppCompatActivity() {
             "Add to playlist",
             "Skip segments",
             "Edit details",
-            "Details"
+            "Details",
+            "Delete song and file"
         )
         xpMenuDialog(song.title, items) { which ->
             when (which) {
@@ -3660,17 +3642,24 @@ class MainActivity : AppCompatActivity() {
                     val tags = TagTools.readTags(this@MainActivity, song)
                     tagEditorDialog(song, tags)
                 }
-                6 -> ThemeDialogBuilder(this)
-                    .setCustomTitle(xpTitle(song.title))
-                    .setMessage(
-                        "Artist: ${song.artist}\nAlbum: ${effAlbum(song)}\nGenre: ${db.getGenre(song.mediaId)}\n" +
-                            "Length: ${fmt(song.durationMs)}\nSize: ${song.sizeBytes / 1024} KB\n" +
-                            (song.filePath ?: "")
-                    )
-                    .setPositiveButton("OK", null)
-                    .show()
+                6 -> songDetails(song)
+                7 -> deleteConfirm(song)
             }
         }
+    }
+
+    /** Details for a song, with Delete right there: from the library and from the queue alike (the queue is where you hear it). */
+    private fun songDetails(song: Song) {
+        ThemeDialogBuilder(this)
+            .setCustomTitle(xpTitle(song.title))
+            .setMessage(
+                "Artist: ${song.artist}\nAlbum: ${effAlbum(song)}\nGenre: ${db.getGenre(song.mediaId)}\n" +
+                    "Length: ${fmt(song.durationMs)}\nSize: ${song.sizeBytes / 1024} KB\n" +
+                    (song.filePath ?: "")
+            )
+            .setPositiveButton("OK", null)
+            .setNeutralButton("Delete") { _, _ -> deleteConfirm(song) }
+            .show()
     }
 
     private fun attachQueueTouch(rv: RecyclerView, getAdapter: () -> LibraryAdapter?) {

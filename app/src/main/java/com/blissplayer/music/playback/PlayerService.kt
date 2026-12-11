@@ -513,8 +513,42 @@ class PlayerService : MediaSessionService() {
     fun userPlay() {
         getSharedPreferences("bliss", MODE_PRIVATE).edit()
             .putBoolean("stopped_by_user", false).apply()
-        ensureSession()
-        ensureFocusThenPlay()
+        if (!::player.isInitialized) return
+        if (player.mediaItemCount == 0) { restoreSavedSession(play = true); return }
+        // A tap on Play must always make sound. After a playback error the player sits idle with an error and
+        // play() alone does nothing (12-08 report: several taps, no sound, no message, until the app was killed).
+        // startPlayback re-prepares an idle or ended player and comes to the foreground first.
+        startPlayback()
+        if (waitingForFocus) android.widget.Toast.makeText(this,
+            "Another app has the sound right now. Bliss starts as soon as it lets go.", android.widget.Toast.LENGTH_SHORT).show()
+        playCheckHandler.removeCallbacks(playCheck)
+        playCheckTries = 0
+        playCheckHandler.postDelayed(playCheck, 2_500)
+    }
+
+    private val playCheckHandler = Handler(Looper.getMainLooper())
+    private var playCheckTries = 0
+    /** Still silent a moment after Play: rebuild the pipeline at the same spot, then say what is wrong instead of nothing. */
+    private val playCheck = object : Runnable {
+        override fun run() {
+            if (!::player.isInitialized || !player.playWhenReady || player.isPlaying || waitingForFocus) return
+            if (player.playbackState == Player.STATE_BUFFERING && playCheckTries == 0) { playCheckTries++; playCheckHandler.postDelayed(this, 3_000); return }
+            if (playCheckTries < 2) {
+                playCheckTries++
+                val index = player.currentMediaItemIndex.coerceAtLeast(0)
+                val pos = player.currentPosition.coerceAtLeast(0)
+                runCatching { player.stop(); player.seekTo(index, pos); player.prepare() }
+                focusHeld = false
+                ensureFocusThenPlay()
+                playCheckHandler.postDelayed(this, 2_500)
+            } else {
+                val why = player.playerError?.let { it.errorCodeName.removePrefix("ERROR_CODE_").lowercase().replace('_', ' ') }
+                android.widget.Toast.makeText(this@PlayerService,
+                    if (why != null) "This song won't play ($why). Skipping to the next one." else "Couldn't start playback. Skipping to the next song.",
+                    android.widget.Toast.LENGTH_LONG).show()
+                if (player.mediaItemCount > 1) { player.seekToNextMediaItem(); player.prepare(); ensureFocusThenPlay() }
+            }
+        }
     }
 
     /** Playing without held focus (direct player.play() paths): claim it. */
@@ -1702,7 +1736,7 @@ class PlayerService : MediaSessionService() {
             noisyRegistered = false
             runCatching { unregisterReceiver(noisyReceiver) }
         }
-        notifTickHandler.removeCallbacksAndMessages(null)
+        notifTickHandler.removeCallbacksAndMessages(null); playCheckHandler.removeCallbacksAndMessages(null)
         segTickHandler.removeCallbacksAndMessages(null)
         sleepHandler.removeCallbacksAndMessages(null)
         volumeManager.removeListener(volumeListener)
