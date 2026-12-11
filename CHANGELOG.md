@@ -1,5 +1,9 @@
 # Bliss Player changelog
 
+## v0.16.2
+
+- Double-tap a word in any text box to select it, like everywhere else on the phone. Before, a double tap only moved the cursor
+
 ## v0.16.1
 
 - **No more music starting when a speaker disconnects.** While a Bluetooth speaker goes away, Android can briefly report it as connected again, and that blip used to trigger the speaker's "play when connected". A speaker now only counts as connected when it really arrives and is still there a couple of seconds later; disconnecting always pauses and stays paused
@@ -7,7 +11,6 @@
 - **Deleting is instant and honest.** After you tap Allow, the song disappears at once from the library, the queue and the player, and the false "couldn't delete" message is gone (Android had already deleted it)
 - **Delete from the queue.** The queue's ⋮ menu and the Details box (in the library and the queue) now have Delete, so you can bin a song while you're hearing it
 - Aqua and Super looks: the beige box with a hard border behind Play, Mix and Sort is gone; the buttons sit on the glass
-- Double-tap a word in any text box to select it, like everywhere else on the phone. Before, a double tap only moved the cursor
 
 ## v0.16.0
 
