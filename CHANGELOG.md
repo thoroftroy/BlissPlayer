@@ -1,5 +1,9 @@
 # Bliss Player changelog
 
+## v0.16.3
+
+- **Fixed: music went on playing after the car disconnected** when earbuds were still connected. Android moved the sound to them without a word; Bliss now notices that the output it was playing through is gone and pauses
+
 ## v0.16.2
 
 - Double-tap a word in any text box to select it, like everywhere else on the phone. Before, a double tap only moved the cursor

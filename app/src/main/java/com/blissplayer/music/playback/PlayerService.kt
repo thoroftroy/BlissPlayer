@@ -252,16 +252,45 @@ class PlayerService : MediaSessionService() {
     private val noisyReceiver = object : android.content.BroadcastReceiver() {
         override fun onReceive(c: android.content.Context?, intent: android.content.Intent?) {
             if (intent?.action != android.media.AudioManager.ACTION_AUDIO_BECOMING_NOISY) return
-            if (!::player.isInitialized || !player.isPlaying) return
-            waitingForFocus = false
-            systemPauseArmed = true
-            applyFocusActions(focusPolicy.onEvent(FocusPolicy.Event.NOISY, true, true))
-            persistPauseReason()
-            // Keep the paused controls visible. Without an immediate repost
-            // the bar can vanish until the next tick, which only runs while playing.
-            pinForeground(false)
+            outputGone()
         }
     }
+
+    /** What the music was playing through went away: pause, and stay paused until play is pressed. */
+    private fun outputGone() {
+        if (!::player.isInitialized || !player.playWhenReady || focusPolicy.noisyHeld) return
+        waitingForFocus = false
+        if (player.isPlaying) systemPauseArmed = true
+        applyFocusActions(focusPolicy.onEvent(FocusPolicy.Event.NOISY, true, true))
+        persistPauseReason()
+        // Keep the paused controls visible. Without an immediate repost
+        // the bar can vanish until the next tick, which only runs while playing.
+        pinForeground(false)
+    }
+
+    /**
+     * Which output the music goes to now. Android only announces "becoming noisy" when sound would land on the phone's own speaker: with
+     * the car gone but earbuds still connected (in a pocket, or one in an ear) it moves the music there and says nothing, so it played on to nobody.
+     */
+    private val route = OutputRoute()
+    private fun currentOutputs(): Set<String> {
+        val am = audioManager ?: return emptySet()
+        if (android.os.Build.VERSION.SDK_INT < 33) return emptySet()
+        val a = android.media.AudioAttributes.Builder().setUsage(android.media.AudioAttributes.USAGE_MEDIA).setContentType(android.media.AudioAttributes.CONTENT_TYPE_MUSIC).build()
+        return runCatching { am.getAudioDevicesForAttributes(a).mapNotNull { outputKey(it) }.toSet() }.getOrDefault(emptySet())
+    }
+    /** Names an output that can be taken away. Null for the phone's own speaker and the like. */
+    private fun outputKey(d: android.media.AudioDeviceInfo): String? = OutputRoute.key(d.type, d.address, d.productName?.toString().orEmpty())
+    private val routeCallback = object : android.media.AudioDeviceCallback() {
+        override fun onAudioDevicesAdded(added: Array<out android.media.AudioDeviceInfo>) { noteRoute() }
+        override fun onAudioDevicesRemoved(removed: Array<out android.media.AudioDeviceInfo>) {
+            val gone = removed.filter { it.isSink }.mapNotNull { outputKey(it) }.toSet()
+            if (route.lost(gone)) outputGone()
+            noteRoute()
+        }
+    }
+    /** Remembers where sound goes while it plays. Called on play, on every device change and with each tick. */
+    private fun noteRoute() { if (::player.isInitialized && player.isPlaying) route.playing(currentOutputs()) }
     private var noisyRegistered = false
 
     private fun respectFocus(): Boolean =
@@ -352,6 +381,7 @@ class PlayerService : MediaSessionService() {
     private var notifTickCount = 0
     private val notifTick = object : Runnable {
         override fun run() {
+            noteRoute()
             if (::player.isInitialized && player.isPlaying) {
                 postNotif()
                 // Route checks ride along rarely: device changes also arrive
@@ -489,6 +519,7 @@ class PlayerService : MediaSessionService() {
             notifTickHandler.removeCallbacks(notifTick)
             segTickHandler.removeCallbacks(segTick)
             if (isPlaying) {
+                noteRoute()
                 applyGainFor(player.currentMediaItem)
                 applyFocusActions(focusPolicy.onEvent(FocusPolicy.Event.PLAY_STARTED, respectFocus(), true))
                 persistPauseReason()
@@ -621,6 +652,7 @@ class PlayerService : MediaSessionService() {
                 )
             }
         }
+        audioManager?.registerAudioDeviceCallback(routeCallback, android.os.Handler(android.os.Looper.getMainLooper()))
         configureAudioFocus()
         volumeManager = (application as com.blissplayer.music.BlissApplication).volumeManager
         volumeManager.addListener(volumeListener)
@@ -1732,6 +1764,7 @@ class PlayerService : MediaSessionService() {
         savePlaybackState()
         scope.cancel()
         abandonFocus()
+        runCatching { audioManager?.unregisterAudioDeviceCallback(routeCallback) }
         if (noisyRegistered) {
             noisyRegistered = false
             runCatching { unregisterReceiver(noisyReceiver) }
