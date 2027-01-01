@@ -216,14 +216,15 @@ class PlayerService : MediaSessionService() {
     private val regainTick = object : Runnable {
         override fun run() {
             if (!::player.isInitialized || player.isPlaying) return
-            if (!focusPolicy.autoPaused || focusPolicy.userPaused || focusPolicy.noisyHeld) return
+            if (!focusPolicy.mayResume) { pinForeground(false); return }
             val am = audioManager ?: return
             val mic = runCatching { am.activeRecordingConfigurations.isNotEmpty() }.getOrDefault(false)
             val now = System.currentTimeMillis()
             if (mic) micSeen = true
             // Another app playing audio for a while (not a voice typing beep, which is short) took focus for real: leave it alone.
             if (am.isMusicActive && !mic) { if (otherSince == 0L) otherSince = now; if (now - otherSince > 4_000) otherPlayed = true } else otherSince = 0L
-            if (otherPlayed || now - regainStart > 20 * 60_000) return
+            // Only after a permanent loss: a short one (a call) always ends with "focus is back", however long it lasts.
+            if (otherPlayed || now - regainStart > 20 * 60_000) { if (!focusHeld) { focusPolicy.giveUp(); pinForeground(false) }; return }
             val quiet = !mic && !am.isMusicActive && am.mode == android.media.AudioManager.MODE_NORMAL
             if (!quiet) quietSince = 0L
             else {
@@ -231,7 +232,9 @@ class PlayerService : MediaSessionService() {
                 // Saw the microphone (dictation) and it stopped: carry on at once. Never saw it (some voice typing hides it): carry on after six quiet seconds.
                 val needed = if (micSeen) 0L else 6_000L
                 if (now - quietSince >= needed && now - regainStart > 2_500) {
-                    micSeen = false; quietSince = 0L
+                    quietSince = 0L
+                    // Ask again even if Android still counts us as waiting in line: the keyboard may never hand it back.
+                    focusHeld = false
                     applyFocusActions(focusPolicy.onEvent(FocusPolicy.Event.FOCUS_GAIN, respectFocus(), false))
                     persistPauseReason()
                     return
@@ -243,9 +246,11 @@ class PlayerService : MediaSessionService() {
 
     private fun watchForDictationEnd() {
         if (!respectFocus() || !focusPolicy.autoPaused) return
+        // The keyboard often takes the sound twice in a row (first for a moment, then for good): keep what was already seen.
+        val watching = regainHandler.hasCallbacks(regainTick)
         regainHandler.removeCallbacks(regainTick)
-        regainStart = System.currentTimeMillis()
-        micSeen = false; otherPlayed = false; quietSince = 0L; otherSince = 0L
+        if (!watching) { regainStart = System.currentTimeMillis(); micSeen = false; otherPlayed = false; otherSince = 0L }
+        quietSince = 0L
         regainHandler.postDelayed(regainTick, 400)
     }
 
@@ -304,13 +309,13 @@ class PlayerService : MediaSessionService() {
                 systemPauseArmed = true
                 player.pause()
             }
-            FocusPolicy.Action.RESUME -> ensureFocusThenPlay()
+            FocusPolicy.Action.RESUME -> ensureFocusThenPlay(automatic = true)
             FocusPolicy.Action.DUCK_ON, FocusPolicy.Action.DUCK_OFF -> applyGainFor(player.currentMediaItem)
         }
     }
 
     /** Request audio focus, then play. Retries on transient denial via regain. */
-    private fun ensureFocusThenPlay() {
+    private fun ensureFocusThenPlay(automatic: Boolean = false) {
         if (!::player.isInitialized) return
         if (!respectFocus()) {
             focusHeld = false
@@ -336,6 +341,12 @@ class PlayerService : MediaSessionService() {
             }
             else -> {
                 waitingForFocus = false
+                if (automatic) {
+                    // Coming back on our own and refused: keep waiting and try again in a second, rather than staying silent for good.
+                    focusPolicy.resumeRefused()
+                    regainHandler.removeCallbacks(regainTick); regainHandler.postDelayed(regainTick, 1000)
+                    return
+                }
                 focusPolicy.noteDenied()
                 persistPauseReason()
                 systemPauseArmed = true
@@ -513,9 +524,10 @@ class PlayerService : MediaSessionService() {
 
         override fun onIsPlayingChanged(isPlaying: Boolean) {
             postNotif()
-            // Foreground only while sound is coming out. Paused keeps the
-            // card without the permanent foreground blame.
-            pinForeground(isPlaying)
+            // Foreground while sound is coming out, and while an interruption (voice typing, a call) holds it back: from the
+            // background Android refuses to give the sound back after a few seconds, so longer dictation never resumed.
+            // A pause you made yourself keeps the card without the permanent foreground blame.
+            pinForeground(isPlaying || systemPauseArmed && focusPolicy.mayResume)
             notifTickHandler.removeCallbacks(notifTick)
             segTickHandler.removeCallbacks(segTick)
             if (isPlaying) {
@@ -827,7 +839,7 @@ class PlayerService : MediaSessionService() {
         // ends the service.
         if (::player.isInitialized && player.mediaItemCount > 0) {
             // Card survives without the app; foreground only while playing.
-            pinForeground(player.isPlaying)
+            pinForeground(player.isPlaying || focusPolicy.mayResume)
             return
         }
         super.onTaskRemoved(rootIntent)

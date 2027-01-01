@@ -61,6 +61,23 @@ class FocusPolicy {
     var pauseReason: String? = null
         private set
 
+    /** An interruption paused us and the music should carry on once it is over. */
+    val mayResume get() = autoPaused && !userPaused && !noisyHeld
+
+    /** Resuming on our own was refused: still waiting to carry on. */
+    fun resumeRefused() {
+        if (userPaused || noisyHeld) return
+        autoPaused = true
+        pauseReason = "focus-transient"
+    }
+
+    /** The other app is there to stay (or it has been far too long): no comeback without a tap on play. */
+    fun giveUp() {
+        autoPaused = false
+        userPaused = true
+        pauseReason = "focus-permanent"
+    }
+
     /** Focus was refused while starting: record it like any other stop. */
     fun noteDenied() {
         pauseReason = "focus-denied"

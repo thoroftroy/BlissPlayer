@@ -1,5 +1,9 @@
 # Bliss Player changelog
 
+## Unreleased
+
+- **Music comes back after longer voice typing** (reported 26 December, and before). When something else took the sound for more than a few seconds, Bliss had already given up its place as the playing app, and Android then refused to hand the sound back. It now keeps that place while it waits, asks again once the microphone is quiet, and tries again if it is refused
+
 ## v0.16.3
 
 - **Fixed: music went on playing after the car disconnected** when earbuds were still connected. Android moved the sound to them without a word; Bliss now notices that the output it was playing through is gone and pauses

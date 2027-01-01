@@ -160,6 +160,25 @@ class StabilityTest {
         assertTrue(ToneMath.gain(-24, 1500) > 0f)
     }
 
+    @Test
+    fun refusedResumeKeepsWaitingAndGivingUpDoesNot() {
+        val e = com.blissplayer.music.playback.FocusPolicy.Event.FOCUS_GAIN
+        val resume = listOf(com.blissplayer.music.playback.FocusPolicy.Action.RESUME)
+        val p = policy()
+        p.onEvent(com.blissplayer.music.playback.FocusPolicy.Event.PLAY_STARTED, true, true)
+        p.onEvent(com.blissplayer.music.playback.FocusPolicy.Event.FOCUS_TRANSIENT, true, true)
+        // The keyboard takes it for good while we are already paused.
+        p.onEvent(com.blissplayer.music.playback.FocusPolicy.Event.FOCUS_LOSS, true, false)
+        assertTrue(p.mayResume)
+        assertEquals(resume, p.onEvent(e, true, false))
+        p.resumeRefused()
+        assertTrue(p.mayResume)
+        assertEquals(resume, p.onEvent(e, true, false))
+        p.resumeRefused(); p.giveUp()
+        assertFalse(p.mayResume)
+        assertEquals(listOf(com.blissplayer.music.playback.FocusPolicy.Action.NONE), p.onEvent(e, true, false))
+    }
+
     private fun policy() = com.blissplayer.music.playback.FocusPolicy()
 
     @Test fun transientLossPausesAndRegainResumes() {
