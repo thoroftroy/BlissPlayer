@@ -1,8 +1,9 @@
 # Bliss Player changelog
 
-## Unreleased
+## v0.16.4
 
 - **Music comes back after longer voice typing** (reported 26 December, and before). When something else took the sound for more than a few seconds, Bliss had already given up its place as the playing app, and Android then refused to hand the sound back. It now keeps that place while it waits, asks again once the microphone is quiet, and tries again if it is refused
+- **Every question and name box follows your look.** Many of them had stock purple buttons, and stayed light in the dark looks
 
 ## v0.16.3
 
